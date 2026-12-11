@@ -1,0 +1,70 @@
+package app.elsewhere
+
+import android.content.Context
+import android.graphics.*
+import android.graphics.drawable.Drawable
+import android.view.View
+
+/** Thin monochrome icons drawn in code on a 24x24 grid. */
+class IconDrawable(private val kind: String, private val color: Int, private val px: Int = -1) : Drawable() {
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun getIntrinsicWidth() = px
+    override fun getIntrinsicHeight() = px
+    override fun setAlpha(a: Int) { p.alpha = a }
+    override fun setColorFilter(f: ColorFilter?) { p.colorFilter = f }
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun getOpacity() = PixelFormat.TRANSLUCENT
+
+    override fun draw(c: Canvas) {
+        val b = bounds; val s = minOf(b.width(), b.height()).toFloat()
+        c.save(); c.translate(b.left + (b.width() - s) / 2, b.top + (b.height() - s) / 2); c.scale(s / 24f, s / 24f)
+        p.color = color; p.strokeWidth = 1.8f; p.strokeCap = Paint.Cap.ROUND; p.strokeJoin = Paint.Join.ROUND
+        val fill = { pa: Path -> p.style = Paint.Style.FILL; c.drawPath(pa, p) }
+        val line = { pa: Path -> p.style = Paint.Style.STROKE; c.drawPath(pa, p) }
+        fun pl(vararg v: Float): Path { val pa = Path(); pa.moveTo(v[0], v[1]); var i = 2; while (i < v.size) { pa.lineTo(v[i], v[i + 1]); i += 2 }; return pa }
+        when (kind) {
+            "pin" -> { val pa = Path(); pa.fillType = Path.FillType.EVEN_ODD; pa.moveTo(12f, 2.5f)
+                pa.cubicTo(7.8f, 2.5f, 4.5f, 5.8f, 4.5f, 10f); pa.cubicTo(4.5f, 15.5f, 12f, 21.5f, 12f, 21.5f)
+                pa.cubicTo(12f, 21.5f, 19.5f, 15.5f, 19.5f, 10f); pa.cubicTo(19.5f, 5.8f, 16.2f, 2.5f, 12f, 2.5f)
+                pa.close(); pa.addCircle(12f, 10f, 3f, Path.Direction.CW); fill(pa) }
+            "play" -> fill(pl(7f, 4.5f, 19f, 12f, 7f, 19.5f).apply { close() })
+            "stop" -> { p.style = Paint.Style.FILL; c.drawRoundRect(6f, 6f, 18f, 18f, 2.5f, 2.5f, p) }
+            "target" -> { p.style = Paint.Style.STROKE; c.drawCircle(12f, 12f, 6.5f, p)
+                line(pl(12f, 2.5f, 12f, 6f)); line(pl(12f, 18f, 12f, 21.5f)); line(pl(2.5f, 12f, 6f, 12f)); line(pl(18f, 12f, 21.5f, 12f))
+                p.style = Paint.Style.FILL; c.drawCircle(12f, 12f, 1.8f, p) }
+            "arrow" -> fill(pl(3f, 11f, 21f, 3f, 13f, 21f, 11f, 13f).apply { close() })
+            "star" -> { val pa = Path(); for (i in 0 until 10) { val r = if (i % 2 == 0) 9.5f else 4.2f; val a = -Math.PI / 2 + i * Math.PI / 5
+                val x = (12 + r * Math.cos(a)).toFloat(); val y = (12.5 + r * Math.sin(a)).toFloat(); if (i == 0) pa.moveTo(x, y) else pa.lineTo(x, y) }
+                pa.close(); fill(pa) }
+            "search" -> { p.style = Paint.Style.STROKE; c.drawCircle(10.5f, 10.5f, 6.5f, p); line(pl(15.5f, 15.5f, 21f, 21f)) }
+            "globe" -> { p.style = Paint.Style.STROKE; c.drawCircle(12f, 12f, 9f, p); line(pl(3f, 12f, 21f, 12f)); c.drawOval(RectF(7.5f, 3f, 16.5f, 21f), p) }
+            "chev" -> line(pl(9f, 6f, 15f, 12f, 9f, 18f))
+            "home" -> fill(pl(12f, 3.5f, 21f, 11.5f, 18.5f, 11.5f, 18.5f, 20f, 14f, 20f, 14f, 14.5f, 10f, 14.5f, 10f, 20f, 5.5f, 20f, 5.5f, 11.5f, 3f, 11.5f).apply { close() })
+            "map" -> { line(pl(3f, 6f, 9f, 4f, 15f, 6f, 21f, 4f, 21f, 18f, 15f, 20f, 9f, 18f, 3f, 20f).apply { close() }); line(pl(9f, 4f, 9f, 18f)); line(pl(15f, 6f, 15f, 20f)) }
+            "bookmark" -> line(pl(6f, 3.5f, 18f, 3.5f, 18f, 21f, 12f, 17f, 6f, 21f).apply { close() })
+            "compass" -> { p.style = Paint.Style.STROKE; c.drawCircle(12f, 12f, 9f, p); fill(pl(15.8f, 8.2f, 13f, 13f, 8.2f, 15.8f, 11f, 11f).apply { close() }) }
+            "person" -> { p.style = Paint.Style.STROKE; c.drawCircle(12f, 8f, 4f, p)
+                val pa = Path(); pa.moveTo(4.5f, 20.5f); pa.cubicTo(4.5f, 15.5f, 19.5f, 15.5f, 19.5f, 20.5f); line(pa) }
+            "tune" -> { line(pl(4f, 6f, 20f, 6f)); line(pl(4f, 12f, 20f, 12f)); line(pl(4f, 18f, 20f, 18f))
+                p.style = Paint.Style.FILL; c.drawCircle(9f, 6f, 2.4f, p); c.drawCircle(15f, 12f, 2.4f, p); c.drawCircle(8f, 18f, 2.4f, p) }
+        }
+        c.restore()
+    }
+}
+
+/** Pill toggle in the Locara style: dark track, silver thumb. */
+class Toggle(ctx: Context) : View(ctx) {
+    var on = false
+        set(v) { field = v; invalidate() }
+    var onChange: ((Boolean) -> Unit)? = null
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val d = resources.displayMetrics.density
+    init { setOnClickListener { onChange?.invoke(!on) } }
+    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((54 * d).toInt(), (32 * d).toInt())
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat(); val h = height.toFloat()
+        p.color = 0xFF2A2B31.toInt(); c.drawRoundRect(0f, 0f, w, h, h / 2, h / 2, p)
+        p.color = if (on) 0xFFE6E6EA.toInt() else 0xFF858791.toInt()
+        c.drawCircle(if (on) w - h / 2 else h / 2, h / 2, h / 2 - 4 * d, p)
+    }
+}
