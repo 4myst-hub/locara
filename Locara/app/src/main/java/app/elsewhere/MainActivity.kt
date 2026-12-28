@@ -4,22 +4,25 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
 import android.app.AppOpsManager
-import android.app.Dialog
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.ColorMatrix
 import android.graphics.ColorMatrixColorFilter
 import android.graphics.Typeface
-import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.location.LocationManager
+import android.net.Uri
 import android.os.Bundle
+import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
 import android.text.InputType
 import android.text.TextUtils
 import android.view.Gravity
-import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
@@ -41,14 +44,16 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 
 data class Place(val name: String, val region: String, val lat: Double, val lon: Double, val note: String = "", val persona: String = "", val tag: String = "")
+class Scene(val name: String, val stops: List<Place>, val dwell: List<Int>)
+class Plan(val route: DoubleArray, val idx: IntArray, val dwell: IntArray, val names: Array<String>, val speed: Float)
 
 class MainActivity : Activity() {
-    private val OBS = 0xFF090A0C.toInt(); private val SILVER = 0xFFC4C5CC.toInt(); private val TITAN = 0xFF858791.toInt()
-    private val PEARL = 0xFFF2F2F3.toInt(); private val LINE = 0xFF2C2D34.toInt()
     private val LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL)
 
     private fun P(n: String, r: String, la: Double, lo: Double, note: String, who: String, tag: String = "Luxury") = Place(n, r, la, lo, note, who, tag)
@@ -85,15 +90,27 @@ class MainActivity : Activity() {
         P("Oia", "Santorini, Greece", 36.4618, 25.3753, "White domes above the caldera.", "The Honeymooner", "Escape"),
         P("Ubud", "Bali, Indonesia", -8.5069, 115.2625, "Rice terraces and jungle villas.", "Digital Nomad", "Escape"),
         P("Tromsø", "Norway", 69.6492, 18.9553, "Aurora country above the Arctic Circle.", "Aurora Chaser", "Escape"))
+    private val TZ = mapOf("Monte-Carlo" to "Europe/Monaco", "Beverly Hills" to "America/Los_Angeles", "Mayfair" to "Europe/London", "Knightsbridge" to "Europe/London",
+        "Avenue Montaigne" to "Europe/Paris", "Ginza" to "Asia/Tokyo", "Palm Jumeirah" to "Asia/Dubai", "Downtown Dubai" to "Asia/Dubai",
+        "Billionaires' Row" to "America/New_York", "East Hampton" to "America/New_York", "Star Island" to "America/New_York", "Malibu" to "America/Los_Angeles",
+        "Aspen" to "America/Denver", "Sentosa Cove" to "Asia/Singapore", "The Peak" to "Asia/Hong_Kong", "Point Piper" to "Australia/Sydney",
+        "Camps Bay" to "Africa/Johannesburg", "St. Moritz" to "Europe/Zurich", "Gstaad" to "Europe/Zurich", "Courchevel 1850" to "Europe/Paris",
+        "Saint-Tropez" to "Europe/Paris", "Capri" to "Europe/Rome", "Positano" to "Europe/Rome", "Bellagio" to "Europe/Rome", "Golden Mile" to "Europe/Madrid",
+        "Mykonos" to "Europe/Athens", "The Bund" to "Asia/Shanghai", "Bora Bora" to "Pacific/Tahiti", "Baa Atoll" to "Indian/Maldives",
+        "Oia" to "Europe/Athens", "Ubud" to "Asia/Makassar", "Tromsø" to "Europe/Oslo")
+    private val MODES = listOf("Stay", "Walk", "Jog", "Cycle", "Drive", "Train")
+    private val SPEEDS = floatArrayOf(0f, 1.4f, 2.8f, 5f, 13f, 30f)
 
     private lateinit var map: MapView
     private lateinit var search: EditText
     private lateinit var toggle: Toggle
+    private lateinit var frame: View
     private lateinit var sSmall: TextView; private lateinit var sBig: TextView
     private lateinit var tTitle: TextView; private lateinit var tSub: TextView; private lateinit var tNote: TextView
     private lateinit var btnSelect: LinearLayout; private lateinit var controlsRow: LinearLayout
-    private lateinit var btnGo: LinearLayout; private lateinit var btnStop: LinearLayout; private lateinit var starBtn: FrameLayout
-    private val navKinds = listOf("Home" to "home", "Map" to "map", "Saved" to "bookmark", "Explore" to "compass", "Profile" to "person")
+    private lateinit var btnGo: LinearLayout; private lateinit var btnStop: LinearLayout; private lateinit var btnPause: LinearLayout
+    private lateinit var starBtn: FrameLayout
+    private val navKinds = listOf("Home" to "home", "Camera" to "camera", "Saved" to "bookmark", "Explore" to "compass", "Profile" to "person")
     private val navCols = mutableListOf<LinearLayout>()
     private val prefs by lazy { getSharedPreferences("locara", MODE_PRIVATE) }
     private var sel: Place? = null
@@ -101,66 +118,27 @@ class MainActivity : Activity() {
     private var dest: GeoPoint? = null
     private var destPin: Marker? = null
     private var pickingDest = false
+    private var pendingScene: Scene? = null
+    private val obs: () -> Unit = { refreshUi(); if (MockLocationService.error) { MockLocationService.error = false; showSetup() } }
 
-    // ---------- small UI helpers
-    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
-    private fun toast(m: String) = Toast.makeText(this, m, Toast.LENGTH_SHORT).show()
-    private fun tv(size: Float, color: Int) = TextView(this).apply { textSize = size; setTextColor(color) }
-    private fun lp(w: Int, h: Int) = LinearLayout.LayoutParams(w, h)
-    private fun grad(top: Int, bot: Int, stroke: Int = LINE, r: Float = 1000f, o: GradientDrawable.Orientation = GradientDrawable.Orientation.TOP_BOTTOM) =
-        GradientDrawable(o, intArrayOf(top, bot)).apply { cornerRadius = r; setStroke(dp(1), stroke) }
-    private fun dark(r: Float = 1000f) = grad(0xFF1F2025.toInt(), 0xFF0F1013.toInt(), LINE, r)
-    private fun panel(r: Int = 28) = grad(0xFF1A1B20.toInt(), 0xFF0E0F12.toInt(), LINE, dp(r).toFloat())
-    private fun silverBg() = grad(0xFFE6E6EA.toInt(), 0xFF9C9DA5.toInt(), 0xFFE6E6EA.toInt(), 1000f, GradientDrawable.Orientation.TL_BR)
-    private fun ico(kind: String, color: Int, sz: Int) = ImageView(this).apply {
-        setImageDrawable(IconDrawable(kind, color)); layoutParams = lp(dp(sz), dp(sz))
-    }
-    @android.annotation.SuppressLint("ClickableViewAccessibility")
-    private fun press(v: View) {
-        v.isClickable = true
-        v.setOnTouchListener { x, e -> x.alpha = if (e.action == MotionEvent.ACTION_DOWN) 0.65f else if (e.action == MotionEvent.ACTION_UP || e.action == MotionEvent.ACTION_CANCEL) 1f else x.alpha; false }
-    }
-    /** style 0 = dark glass, 1 = outlined, 2 = silver. */
-    private fun pill(label: String, icon: String?, style: Int, chev: Boolean = false, f: () -> Unit): LinearLayout {
-        val fg = when (style) { 2 -> 0xFF0B0B0D.toInt(); 1 -> SILVER; else -> PEARL }
-        val bg = when (style) { 2 -> silverBg(); 1 -> GradientDrawable().apply { cornerRadius = 1000f; setStroke(dp(1), SILVER) }; else -> dark() }
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER; setPadding(dp(14), 0, dp(14), 0); background = bg
-            press(this); setOnClickListener { f() }
-            if (icon != null) addView(ico(icon, fg, 20))
-            addView(tv(14f, fg).apply { text = label; isSingleLine = true; ellipsize = TextUtils.TruncateAt.END; setPadding(dp(if (icon != null) 8 else 0), 0, 0, 0) })
-            if (chev) addView(ico("chev", fg, 18).apply { (layoutParams as LinearLayout.LayoutParams).leftMargin = dp(6) })
-        }
-    }
-    private fun setLabel(b: LinearLayout, t: String) { (b.getChildAt(1) as TextView).text = t }
-    private fun roundBtn(kind: String, f: () -> Unit) = FrameLayout(this).apply {
-        background = dark(); press(this); setOnClickListener { f() }
-        addView(ImageView(context).apply { setImageDrawable(IconDrawable(kind, PEARL)) }, FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
-    }
-    private fun rowLp(h: Int = 48) = lp(0, dp(h)).apply { weight = 1f; setMargins(dp(4), dp(4), dp(4), dp(4)) }
-    private fun segStyle(v: TextView, on: Boolean) {
-        v.setTextColor(if (on) 0xFF0B0B0D.toInt() else SILVER); v.background = if (on) silverBg() else dark()
-    }
-    private fun seg(opts: List<String>, cur: Int, onSel: (Int) -> Unit): LinearLayout {
-        val row = LinearLayout(this); val vs = mutableListOf<TextView>()
-        opts.forEachIndexed { i, o ->
-            val t = tv(13f, SILVER).apply { text = o; gravity = Gravity.CENTER; press(this) }
-            vs.add(t); row.addView(t, lp(0, dp(40)).apply { weight = 1f; setMargins(dp(2), 0, dp(2), 0) })
-            t.setOnClickListener { onSel(i); vs.forEachIndexed { j, v -> segStyle(v, j == i) } }
-        }
-        vs.forEachIndexed { j, v -> segStyle(v, j == cur) }
-        return row
+    private fun tzFor(p: Place): String = TZ[p.name] ?: run {
+        val h = Math.round(p.lon / 15.0).toInt()
+        "GMT" + (if (h >= 0) "+" else "-") + Math.abs(h).toString().padStart(2, '0') + ":00"
     }
 
     // ---------- screen
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
-        Configuration.getInstance().apply { userAgentValue = packageName; osmdroidBasePath = File(cacheDir, "osm"); osmdroidTileCache = File(cacheDir, "osm/tiles") }
+        SimState.restore(this)
+        Configuration.getInstance().apply {
+            userAgentValue = packageName
+            osmdroidBasePath = File(filesDir, "osm"); osmdroidTileCache = File(filesDir, "osm/tiles")
+            tileFileSystemCacheMaxBytes = 300L * 1024 * 1024; tileFileSystemCacheTrimBytes = 240L * 1024 * 1024
+        }
         window.statusBarColor = OBS; window.navigationBarColor = OBS
         map = MapView(this).apply {
             setTileSource(TileSourceFactory.MAPNIK); setMultiTouchControls(true); setTilesScaledToDpi(true)
             zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
-            // keep the world on screen: no endless scrolling, no repeated maps, no zooming out into empty space
             setScrollableAreaLimitDouble(BoundingBox(85.05, 180.0, -85.05, -180.0))
             isHorizontalMapRepetitionEnabled = false; isVerticalMapRepetitionEnabled = false
             minZoomLevel = 3.0; maxZoomLevel = 19.0
@@ -179,7 +157,7 @@ class MainActivity : Activity() {
         val root = FrameLayout(this).apply { setBackgroundColor(OBS) }
         root.addView(map, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
 
-        // top: search + simulation card
+        // top: search + mode card
         val top = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(12), dp(10), dp(12), 0) }
         val bar = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background = dark(); setPadding(dp(8), 0, dp(16), 0) }
         bar.addView(ImageView(this).apply { setImageResource(R.drawable.ic_launcher_foreground) }, lp(dp(44), dp(44)))
@@ -189,23 +167,23 @@ class MainActivity : Activity() {
             setOnEditorActionListener { _, _, _ -> runSearch(); true }
         }
         bar.addView(search, lp(0, dp(50)).apply { weight = 1f; leftMargin = dp(6) })
-        bar.addView(ico("globe", SILVER, 22).apply { press(this); setOnClickListener { showExplore() } })
+        bar.addView(ico("globe", SILVER, 22).apply { press(this); contentDescription = "Explore places"; setOnClickListener { showExplore() } })
         top.addView(bar, lp(MATCH_PARENT, dp(52)))
         val stat = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; background = grad(0xFF1D1E23.toInt(), 0xFF101114.toInt(), LINE, dp(26).toFloat()); setPadding(dp(18), dp(8), dp(16), dp(8)) }
         stat.addView(ico("arrow", SILVER, 26))
         val sc = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(8), 0) }
         sSmall = tv(12f, TITAN).apply { isSingleLine = true; ellipsize = TextUtils.TruncateAt.END }
-        sBig = tv(20f, PEARL).apply { typeface = LIGHT }
+        sBig = tv(18f, PEARL).apply { typeface = LIGHT }
         sc.addView(sSmall); sc.addView(sBig)
-        toggle = Toggle(this).apply { onChange = { want -> if (want) start() else stopService(Intent(this@MainActivity, MockLocationService::class.java)) } }
+        toggle = Toggle(this).apply { contentDescription = "Simulation on or off"; onChange = { want -> if (want) start() else stopService(Intent(this@MainActivity, MockLocationService::class.java)) } }
         stat.addView(sc, lp(0, WRAP_CONTENT).apply { weight = 1f }); stat.addView(toggle)
         top.addView(stat, lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         root.addView(top, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
 
-        // bottom: quick buttons, place sheet, nav
+        // bottom: quick buttons, sheet, nav
         val quick = LinearLayout(this).apply { gravity = Gravity.END; setPadding(0, 0, 0, dp(10)) }
-        quick.addView(roundBtn("target") { useCurrent() }, lp(dp(46), dp(46)).apply { rightMargin = dp(8) })
-        starBtn = roundBtn("star") { toggleSave() }
+        quick.addView(roundBtn("target", "Use my current location") { useCurrent() }, lp(dp(46), dp(46)).apply { rightMargin = dp(8) })
+        starBtn = roundBtn("star", "Save this place") { toggleSave() }
         quick.addView(starBtn, lp(dp(46), dp(46)))
 
         val sheet = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = panel(); setPadding(dp(16), dp(16), dp(16), dp(12)) }
@@ -218,13 +196,14 @@ class MainActivity : Activity() {
         controlsRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(8), 0, 0) }
         btnGo = pill("Start Simulation", "play", 2) { start() }
         btnStop = pill("Stop", "stop", 1) { stopService(Intent(this, MockLocationService::class.java)) }
-        controlsRow.addView(btnGo, rowLp()); controlsRow.addView(btnStop, rowLp())
-        controlsRow.addView(roundBtn("tune") { openSettings() }, lp(dp(48), dp(48)).apply { setMargins(dp(4), 0, 0, 0) })
+        btnPause = pill("Pause", "pause", 0) { startService(Intent(this, MockLocationService::class.java).setAction(MockLocationService.PAUSE)) }
+        controlsRow.addView(btnGo, rowLp()); controlsRow.addView(btnStop, rowLp()); controlsRow.addView(btnPause, rowLp())
+        controlsRow.addView(roundBtn("tune", "Simulation settings") { openSettings() }, lp(dp(48), dp(48)).apply { setMargins(dp(4), 0, 0, 0) })
         sheet.addView(controlsRow)
 
         val nav = LinearLayout(this).apply { background = panel(40); setPadding(dp(6), dp(8), dp(6), dp(6)) }
         navKinds.forEachIndexed { i, (label, kind) ->
-            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; press(this); setOnClickListener { navTap(i) } }
+            val col = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; contentDescription = label; press(this); setOnClickListener { navTap(i) } }
             col.addView(ico(kind, TITAN, 22)); col.addView(tv(11f, TITAN).apply { text = label; setPadding(0, dp(2), 0, dp(2)) })
             col.addView(View(this).apply { setBackgroundColor(SILVER); visibility = View.INVISIBLE }, lp(dp(26), dp(2)))
             navCols.add(col); nav.addView(col, lp(0, WRAP_CONTENT).apply { weight = 1f })
@@ -234,7 +213,10 @@ class MainActivity : Activity() {
         bottom.addView(quick, lp(MATCH_PARENT, WRAP_CONTENT)); bottom.addView(sheet); bottom.addView(nav, lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         root.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), dp(12)) })
 
-        // splash
+        // a silver frame around the screen while Simulation Mode is on
+        frame = View(this).apply { background = GradientDrawable().apply { setStroke(dp(3), SILVER); setColor(0) }; visibility = View.GONE }
+        root.addView(frame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+
         val splash = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; gravity = Gravity.CENTER; setBackgroundColor(OBS); isClickable = true }
         splash.addView(ImageView(this).apply { setImageResource(R.drawable.ic_launcher_foreground); background = grad(0xFF16171C.toInt(), 0xFF0B0C0E.toInt(), LINE, dp(40).toFloat()) }, lp(dp(150), dp(150)))
         splash.addView(tv(30f, PEARL).apply { text = "LOCARA"; typeface = LIGHT; letterSpacing = .4f; setPadding(dp(14), dp(24), 0, 0) })
@@ -242,15 +224,14 @@ class MainActivity : Activity() {
         root.addView(splash, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         splash.animate().alpha(0f).setStartDelay(1200).setDuration(500).withEndAction { splash.visibility = View.GONE }.start()
         setContentView(root)
-        refreshUi()
+
+        // pick up a simulation that is already running, or resume one the system stopped
+        if (SimState.active && !MockLocationService.running) try { startForegroundService(Intent(this, MockLocationService::class.java).setAction(MockLocationService.RESUME)) } catch (e: Exception) {}
+        if (SimState.active) pick(Place(SimState.placeName, SimState.region, SimState.baseLat, SimState.baseLon, "", SimState.persona), true) else refreshUi()
     }
 
-    override fun onResume() {
-        super.onResume(); map.onResume()
-        MockLocationService.listener = { runOnUiThread { refreshUi(); if (MockLocationService.error) { MockLocationService.error = false; showSetup() } } }
-        refreshUi()
-    }
-    override fun onPause() { MockLocationService.listener = null; map.onPause(); super.onPause() }
+    override fun onResume() { super.onResume(); map.onResume(); SimState.observe(obs); refreshUi() }
+    override fun onPause() { SimState.unobserve(obs); map.onPause(); super.onPause() }
 
     private fun setNav(a: Int) = navCols.forEachIndexed { i, col ->
         val c = if (i == a) PEARL else TITAN
@@ -258,23 +239,28 @@ class MainActivity : Activity() {
         (col.getChildAt(1) as TextView).setTextColor(c)
         col.getChildAt(2).visibility = if (i == a) View.VISIBLE else View.INVISIBLE
     }
-    private fun navTap(i: Int) = when (i) {
-        0 -> { setNav(0); sel = null; pin?.let { map.overlays.remove(it) }; pin = null; map.invalidate()
-            if (MockLocationService.active) map.controller.animateTo(GeoPoint(MockLocationService.lat, MockLocationService.lon), 12.0, 1200L)
-            else map.controller.animateTo(GeoPoint(20.0, 10.0), 3.0, 1200L)
-            refreshUi() }
-        1 -> { setNav(1); val s = sel; if (s != null) map.controller.animateTo(GeoPoint(s.lat, s.lon), 14.0, 1200L) else toast("Pick a place first") }
-        2 -> showSaved()
-        3 -> showExplore()
-        else -> showProfileMenu()
+    private fun navTap(i: Int) {
+        when (i) {
+            0 -> {
+                setNav(0); sel = null; pin?.let { map.overlays.remove(it) }; pin = null; map.invalidate()
+                if (SimState.active) map.controller.animateTo(GeoPoint(SimState.lat, SimState.lon), 12.0, 1200L)
+                else map.controller.animateTo(GeoPoint(20.0, 10.0), 3.0, 1200L)
+                refreshUi()
+            }
+            1 -> startActivity(Intent(this, CameraActivity::class.java))
+            2 -> showSaved()
+            3 -> showExplore()
+            else -> showProfileMenu()
+        }
     }
 
     private fun refreshUi() {
-        val on = MockLocationService.active
+        val on = SimState.active
         toggle.on = on
-        sBig.text = if (on) "Active" else "Off"
-        val until = if (on && MockLocationService.endAt > 0) " · stops " + android.text.format.DateFormat.getTimeFormat(this).format(Date(MockLocationService.endAt)) else ""
-        sSmall.text = if (on) "● Simulating ${MockLocationService.label}$until" else "○ Simulation"
+        frame.visibility = if (on) View.VISIBLE else View.GONE
+        sBig.text = if (on) "Simulation Mode" else "Real Location Mode"
+        val until = if (on && SimState.endAt > 0) " · stops " + android.text.format.DateFormat.getTimeFormat(this).format(Date(SimState.endAt)) else ""
+        sSmall.text = if (on) "● " + SimState.name + (if (SimState.persona.isEmpty()) "" else ", as " + SimState.persona) + " · not your real location" + until else "○ Using your device GPS"
         val p = sel
         btnSelect.visibility = if (p == null) View.VISIBLE else View.GONE
         controlsRow.visibility = if (p == null) View.GONE else View.VISIBLE
@@ -284,6 +270,9 @@ class MainActivity : Activity() {
         tNote.text = p.note; tNote.visibility = if (p.note.isEmpty()) View.GONE else View.VISIBLE
         setLabel(btnGo, if (on) "Move Here" else "Start Simulation")
         btnStop.visibility = if (on) View.VISIBLE else View.GONE
+        val showPause = on && SimState.hasRoute
+        btnPause.visibility = if (showPause) View.VISIBLE else View.GONE
+        if (showPause) { setLabel(btnPause, if (SimState.paused) "Resume" else "Pause"); (btnPause.getChildAt(0) as ImageView).setImageDrawable(IconDrawable(if (SimState.paused) "play" else "pause", PEARL)) }
         val isSaved = loadPlaces("saved").any { it.lat == p.lat && it.lon == p.lon }
         (starBtn.getChildAt(0) as ImageView).setImageDrawable(IconDrawable("star", if (isSaved) PEARL else TITAN))
     }
@@ -300,25 +289,35 @@ class MainActivity : Activity() {
         pickingDest = false; dest = p
         destPin?.let { map.overlays.remove(it) }
         destPin = Marker(map).apply { position = p; setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER); title = "Destination"; icon = IconDrawable("target", SILVER, dp(34)) }
-        map.overlays.add(destPin); map.invalidate(); toast("Destination set. Open settings to choose Walk or Drive.")
+        map.overlays.add(destPin); map.invalidate(); toast("Destination set. Open settings to choose how to travel.")
     }
     private fun clearDest() { dest = null; destPin?.let { map.overlays.remove(it) }; destPin = null; map.invalidate() }
 
-    // ---------- search and places
+    // ---------- search, recents, places
+    private fun recents(): List<String> { val a = JSONArray(prefs.getString("recent", "[]")); return (0 until a.length()).map { a.getString(it) } }
+    private fun rememberSearch(q: String) {
+        val l = ArrayList(recents()); l.remove(q); l.add(0, q)
+        prefs.edit().putString("recent", JSONArray(l.take(8)).toString()).apply()
+    }
+
     private fun runSearch() {
         val q = search.text.toString().trim(); if (q.isEmpty()) return
+        rememberSearch(q)
         Regex("^(-?\\d+(\\.\\d+)?)[,\\s]+(-?\\d+(\\.\\d+)?)$").find(q)?.let {
             pick(Place("Custom coordinates", "Custom location", it.groupValues[1].toDouble(), it.groupValues[3].toDouble())); return
         }
         Thread {
             try {
-                val c = URL("https://nominatim.openstreetmap.org/search?format=json&limit=1&q=" + URLEncoder.encode(q, "UTF-8")).openConnection() as HttpURLConnection
-                c.setRequestProperty("User-Agent", "Locara/1.0 (roleplay location app)")
+                val c = URL("https://nominatim.openstreetmap.org/search?format=json&limit=5&q=" + URLEncoder.encode(q, "UTF-8")).openConnection() as HttpURLConnection
+                c.setRequestProperty("User-Agent", "Locara/2.0 (roleplay location app)")
                 val a = JSONArray(c.inputStream.bufferedReader().readText())
                 runOnUiThread {
                     if (a.length() == 0) toast("No match. Try a bigger area or paste coordinates.") else {
-                        val o = a.getJSONObject(0); val dn = o.getString("display_name")
-                        pick(Place(dn.substringBefore(","), dn.substringAfter(", ", "").take(60), o.getString("lat").toDouble(), o.getString("lon").toDouble()))
+                        val list = (0 until a.length()).map {
+                            val o = a.getJSONObject(it); val dn = o.getString("display_name")
+                            Place(dn.substringBefore(","), dn.substringAfter(", ", "").take(60), o.getString("lat").toDouble(), o.getString("lon").toDouble())
+                        }
+                        if (list.size == 1) pick(list[0]) else listDialog("Results for “$q”", list, { it.name + " · " + it.region }) { pick(it) }
                     }
                 }
             } catch (e: Exception) { runOnUiThread { toast("Search failed. Check your connection.") } }
@@ -327,6 +326,7 @@ class MainActivity : Activity() {
 
     @Suppress("DEPRECATION")
     private fun useCurrent() {
+        if (SimState.active) { toast("Simulation Mode is on, so Android reports the simulated spot. Turn it off to see your real position."); return }
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, "android.permission.POST_NOTIFICATIONS"), 2); return
         }
@@ -334,7 +334,7 @@ class MainActivity : Activity() {
         val l = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER)
             .mapNotNull { try { lm.getLastKnownLocation(it) } catch (e: Exception) { null } }.maxByOrNull { it.time }
         if (l == null) toast("No fix yet. Open a maps app outdoors for a moment, then retry.")
-        else if (l.isFromMockProvider) toast("A simulation is running, so Android reports the simulated spot. Stop it to see your real position.")
+        else if (l.isFromMockProvider) toast("Android is still reporting a mocked position. Wait a few seconds after stopping, then retry.")
         else pick(Place("My location", "Current position", l.latitude, l.longitude, "Where your phone says it is right now."))
     }
 
@@ -355,14 +355,33 @@ class MainActivity : Activity() {
     private fun listDialog(title: String, items: List<Place>, label: (Place) -> String, then: (Place) -> Unit) {
         AlertDialog.Builder(this).setTitle(title).setItems(items.map(label).toTypedArray()) { _, i -> then(items[i]) }.show()
     }
-    private fun showExplore() = listDialog("Explore places", FEATURED, { "${if (it.tag == "Luxury") "◆ " else "○ "}${it.name} · ${it.region}" }) { pick(it) }
     private fun showSaved() { val s = loadPlaces("saved"); if (s.isEmpty()) toast("Nothing saved yet. Open a place and tap the star.") else listDialog("Saved", s, { "${it.name} · ${it.region}" }) { pick(it) } }
 
-    // ---------- profiles, history, safety
+    private fun showExplore() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = panel(); setPadding(dp(16), dp(18), dp(16), dp(12)) }
+        val d = sheet(box)
+        box.addView(tv(20f, PEARL).apply { typeface = LIGHT; text = "Explore" })
+        val lv = ListView(this).apply { divider = null }
+        var cur: List<Place> = FEATURED
+        var recent = false
+        val tabs = listOf("All", "Luxury", "Escape", "Recent")
+        fun fill(tag: String) {
+            recent = tag == "Recent"
+            cur = if (tag == "All") FEATURED else FEATURED.filter { it.tag == tag }
+            val items: List<String> = if (recent) recents() else cur.map { it.name + " · " + it.region }
+            lv.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_list_item_1, items)
+        }
+        lv.setOnItemClickListener { _, _, i, _ -> d.dismiss(); if (recent) { search.setText(recents()[i]); runSearch() } else pick(cur[i]) }
+        box.addView(seg(tabs, 0) { fill(tabs[it]) }, lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
+        box.addView(lv, lp(MATCH_PARENT, dp(340)).apply { topMargin = dp(8) })
+        fill("All"); d.show()
+    }
+
+    // ---------- profiles, scenes, history, backup, safety
     private fun showProfileMenu() {
         AlertDialog.Builder(this).setTitle("Profile")
-            .setItems(arrayOf("Roleplay profiles", "Create profile at selected place", "Session history", "Safety notes")) { _, i ->
-                when (i) { 0 -> showProfiles(); 1 -> newProfile(); 2 -> showHistory(); else -> showSafety() }
+            .setItems(arrayOf("Roleplay profiles", "Create profile at selected place", "Scenes", "Session history", "Backup & restore", "Safety notes")) { _, i ->
+                when (i) { 0 -> showProfiles(); 1 -> newProfile(); 2 -> showScenes(); 3 -> showHistory(); 4 -> showBackup(); else -> showSafety() }
             }.show()
     }
     private fun showProfiles() {
@@ -382,6 +401,57 @@ class MainActivity : Activity() {
                 else { savePlaces("profiles", loadPlaces("profiles") + p.copy(persona = name, note = s.text.toString().trim().ifEmpty { p.note })); toast("Profile saved") }
             }.setNegativeButton("Cancel", null).show()
     }
+
+    private fun loadScenes(): List<Scene> {
+        val a = JSONArray(prefs.getString("scenes", "[]"))
+        return (0 until a.length()).map { i ->
+            val o = a.getJSONObject(i); val st = o.getJSONArray("s")
+            val stops = ArrayList<Place>(); val dw = ArrayList<Int>()
+            for (k in 0 until st.length()) { val x = st.getJSONObject(k); stops.add(Place(x.getString("n"), x.getString("r"), x.getDouble("la"), x.getDouble("lo"))); dw.add(x.getInt("d")) }
+            Scene(o.getString("name"), stops, dw)
+        }
+    }
+    private fun storeScenes(l: List<Scene>) {
+        val a = JSONArray()
+        l.forEach { sc ->
+            val st = JSONArray()
+            sc.stops.forEachIndexed { i, p -> st.put(JSONObject().put("n", p.name).put("r", p.region).put("la", p.lat).put("lo", p.lon).put("d", sc.dwell[i])) }
+            a.put(JSONObject().put("name", sc.name).put("s", st))
+        }
+        prefs.edit().putString("scenes", a.toString()).apply()
+    }
+    private fun showScenes() {
+        val sc = loadScenes()
+        val names = (sc.map { "▶  " + it.name + "  ·  " + it.stops.size + " stops" } + "＋  New scene").toTypedArray()
+        AlertDialog.Builder(this).setTitle("Scenes").setItems(names) { _, i ->
+            if (i == sc.size) newScene()
+            else AlertDialog.Builder(this).setTitle(sc[i].name).setMessage(sc[i].stops.joinToString("  →  ") { it.name })
+                .setPositiveButton("Play") { _, _ -> start(sc[i]) }
+                .setNegativeButton("Delete") { _, _ -> storeScenes(sc.filterIndexed { j, _ -> j != i }) }
+                .setNeutralButton("Close", null).show()
+        }.show()
+    }
+    private fun newScene() {
+        val et = EditText(this).apply { hint = "Scene name"; setSingleLine() }
+        AlertDialog.Builder(this).setTitle("New scene").setView(et)
+            .setPositiveButton("Next") { _, _ -> sceneAdd(et.text.toString().trim().ifEmpty { "Scene" }, ArrayList(), ArrayList()) }
+            .setNegativeButton("Cancel", null).show()
+    }
+    private fun sceneAdd(nm: String, stops: ArrayList<Place>, dw: ArrayList<Int>) {
+        val pool = (sel?.let { listOf(it) } ?: emptyList()) + loadPlaces("saved") + FEATURED
+        listDialog("Stop ${stops.size + 1}: choose a place", pool, { it.name + " · " + it.region }) { p ->
+            AlertDialog.Builder(this).setTitle("Stay at ${p.name} for…").setItems(arrayOf("Not at all", "5 min", "15 min", "30 min", "1 hour")) { _, i ->
+                stops.add(p); dw.add(intArrayOf(0, 5, 15, 30, 60)[i])
+                AlertDialog.Builder(this).setTitle("${stops.size} stop(s) added").setMessage(stops.joinToString("  →  ") { it.name })
+                    .setPositiveButton("Add another") { _, _ -> sceneAdd(nm, stops, dw) }
+                    .setNeutralButton("Save scene") { _, _ ->
+                        if (stops.size < 2) toast("A scene needs at least two stops")
+                        else { storeScenes(loadScenes() + Scene(nm, ArrayList(stops), ArrayList(dw))); toast("Scene saved") }
+                    }.setNegativeButton("Cancel", null).show()
+            }.show()
+        }
+    }
+
     private fun showHistory() {
         val a = JSONArray(prefs.getString("hist", "[]"))
         if (a.length() == 0) { toast("No sessions yet."); return }
@@ -390,15 +460,45 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Session history").setItems(rows.toTypedArray(), null).setPositiveButton("Close", null)
             .setNeutralButton("Clear") { _, _ -> prefs.edit().remove("hist").apply() }.show()
     }
-    private val safetyText = "Locara uses Android's mock location feature. While a simulation runs, every app on this phone receives the simulated location, including apps that share your position with other people, and apps can see that it is mocked.\n\nUse it for roleplay and privacy on your own phone, with people who know it's a game. Don't use it for work check-ins, deliveries, exams, games that forbid it, or to deceive anyone.\n\nYou can stop anytime: the Stop button, the notification (also on the lock screen), the Quick Settings tile, or the toggle."
+
+    private fun backupJson(): String = JSONObject().put("saved", JSONArray(prefs.getString("saved", "[]"))).put("profiles", JSONArray(prefs.getString("profiles", "[]"))).put("scenes", JSONArray(prefs.getString("scenes", "[]"))).toString()
+    private fun showBackup() {
+        AlertDialog.Builder(this).setTitle("Backup & restore").setItems(arrayOf("Copy backup to clipboard", "Share backup as text", "Restore from clipboard")) { _, i ->
+            val cm = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
+            when (i) {
+                0 -> { cm.setPrimaryClip(ClipData.newPlainText("Locara backup", backupJson())); toast("Backup copied") }
+                1 -> startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, backupJson()), "Share backup"))
+                else -> try {
+                    val o = JSONObject(cm.primaryClip?.getItemAt(0)?.text?.toString() ?: "")
+                    prefs.edit().putString("saved", o.getJSONArray("saved").toString()).putString("profiles", o.getJSONArray("profiles").toString()).putString("scenes", o.getJSONArray("scenes").toString()).apply()
+                    toast("Restored"); refreshUi()
+                } catch (e: Exception) { toast("The clipboard doesn't hold a Locara backup.") }
+            }
+        }.show()
+    }
+
+    private val safetyText = "Locara uses Android's mock location feature. While Simulation Mode is on, every app on this phone receives the simulated location, including apps that share your position with other people, and apps can see that it is mocked.\n\nUse it for roleplay and privacy on your own phone, with people who know it's a game. Don't use it for work check-ins, deliveries, exams, games that forbid it, or to deceive anyone. Photos from the LARP Camera carry a visible Simulated tag.\n\nYou can stop anytime: the Stop button, the notification (also on the lock screen), the Quick Settings tile, or the toggle."
     private fun showSafety() { AlertDialog.Builder(this).setTitle("Safety notes").setMessage(safetyText).setPositiveButton("OK", null).show() }
 
     // ---------- settings sheet
+    private fun fmtWall(w: Long) = SimpleDateFormat("EEE, d MMM yyyy · HH:mm", Locale.getDefault()).apply { timeZone = TimeZone.getTimeZone("UTC") }.format(Date(w))
+
+    private fun pickDateTime(done: () -> Unit) {
+        val c = Calendar.getInstance()
+        DatePickerDialog(this, { _, y, m, d ->
+            TimePickerDialog(this, { _, h, mi ->
+                val u = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply { clear(); set(y, m, d, h, mi, 0) }
+                prefs.edit().putLong("customWall", u.timeInMillis).putInt("timeMode", 1).apply(); done()
+            }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), true).show()
+        }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).show()
+    }
+
     private fun openSettings() {
-        val d = Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar)
         val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = panel(); setPadding(dp(20), dp(18), dp(20), dp(18)) }
-        fun head(t: String) = tv(11.5f, TITAN).apply { text = t.uppercase(); letterSpacing = .15f; setPadding(0, dp(16), 0, dp(8)) }
+        val d = sheet(box)
         box.addView(tv(20f, PEARL).apply { typeface = LIGHT; text = "Simulation settings" })
+
+        box.addView(head("Movement"))
         val destBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (prefs.getInt("mode", 0) == 0) View.GONE else View.VISIBLE }
         val noDest = "No destination yet. Tap Set on map, then tap where you want to go."
         val destTxt = tv(13f, SILVER).apply { setPadding(dp(4), dp(6), 0, 0); text = if (dest == null) noDest else "Destination set. Start the simulation to begin moving." }
@@ -406,26 +506,61 @@ class MainActivity : Activity() {
         destRow.addView(pill("Set on map", "target", 1) { pickingDest = true; d.dismiss(); toast("Tap the map to set your destination") }, rowLp(44))
         destRow.addView(pill("Clear", null, 0) { clearDest(); destTxt.text = noDest }, rowLp(44))
         destBox.addView(destRow); destBox.addView(destTxt)
-        box.addView(head("Movement"))
-        box.addView(seg(listOf("Stay", "Walk", "Drive"), prefs.getInt("mode", 0)) { prefs.edit().putInt("mode", it).apply(); destBox.visibility = if (it == 0) View.GONE else View.VISIBLE })
+        box.addView(seg(MODES, prefs.getInt("mode", 0)) { prefs.edit().putInt("mode", it).apply(); destBox.visibility = if (it == 0) View.GONE else View.VISIBLE })
         box.addView(destBox)
+        val mt = tv(13f, SILVER).apply { setPadding(dp(4), dp(10), 0, 0); text = "Speed ×" + "%.1f".format(prefs.getInt("mult", 10) / 10f) }
+        box.addView(mt)
+        box.addView(SeekBar(this).apply {
+            max = 25; progress = prefs.getInt("mult", 10) - 5
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { mt.text = "Speed ×" + "%.1f".format((p + 5) / 10f); prefs.edit().putInt("mult", p + 5).apply() }
+                override fun onStartTrackingTouch(s: SeekBar?) {}
+                override fun onStopTrackingTouch(s: SeekBar?) {}
+            })
+        })
+
         box.addView(head("Auto-stop"))
-        box.addView(seg(listOf("Off", "30m", "1h", "2h", "4h"), prefs.getInt("timer", 0)) { prefs.edit().putInt("timer", it).apply() })
+        box.addView(seg(listOf("Off", "30m", "1h", "2h", "4h"), prefs.getInt("timer", 3)) { prefs.edit().putInt("timer", it).apply() })
+
+        box.addView(head("Simulated date & time"))
+        val timeTxt = tv(13f, SILVER).apply { setPadding(dp(4), dp(8), 0, 0) }
+        fun timeNote() { timeTxt.text = if (prefs.getInt("timeMode", 0) == 0) "Local time at the simulated place, then running on its own clock." else "Custom start: " + fmtWall(prefs.getLong("customWall", 0L)) }
+        val pickBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = if (prefs.getInt("timeMode", 0) == 1) View.VISIBLE else View.GONE }
+        pickBox.addView(pill("Pick date & time", null, 1) { pickDateTime { timeNote() } }, lp(MATCH_PARENT, dp(44)).apply { topMargin = dp(8) })
+        box.addView(seg(listOf("Auto", "Custom"), prefs.getInt("timeMode", 0)) {
+            prefs.edit().putInt("timeMode", it).apply(); pickBox.visibility = if (it == 1) View.VISIBLE else View.GONE
+            if (it == 1 && prefs.getLong("customWall", -1L) < 0) pickDateTime { timeNote() } else timeNote()
+        })
+        box.addView(pickBox); box.addView(timeTxt); timeNote()
+
         box.addView(head("Accuracy"))
         val acc = tv(13f, SILVER).apply { text = "±${prefs.getInt("acc", 25)} m" }
-        val seek = SeekBar(this).apply {
+        box.addView(acc)
+        box.addView(SeekBar(this).apply {
             max = 95; progress = prefs.getInt("acc", 25) - 5
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) { acc.text = "±${p + 5} m"; prefs.edit().putInt("acc", p + 5).apply() }
                 override fun onStartTrackingTouch(s: SeekBar?) {}
                 override fun onStopTrackingTouch(s: SeekBar?) {}
             })
-        }
-        box.addView(acc); box.addView(seek)
+        })
         box.addView(Switch(this).apply { text = "Natural drift"; setTextColor(SILVER); isChecked = prefs.getBoolean("drift", true); setPadding(0, dp(12), 0, 0); setOnCheckedChangeListener { _, c -> prefs.edit().putBoolean("drift", c).apply() } })
-        box.addView(tv(11.5f, TITAN).apply { setPadding(0, dp(16), 0, 0); text = "Applies the next time you start or move the simulation. Walk and Drive fetch a route from a public routing server." })
-        d.setContentView(ScrollView(this).apply { addView(box) })
-        d.window?.apply { setBackgroundDrawable(ColorDrawable(0)); setGravity(Gravity.BOTTOM); setLayout(MATCH_PARENT, WRAP_CONTENT) }
+
+        box.addView(head("Stability"))
+        val pm = getSystemService(POWER_SERVICE) as PowerManager
+        fun row(t: String, ok: Boolean?, btn: String, f: () -> Unit) = LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL; setPadding(0, dp(4), 0, dp(4))
+            addView(tv(13f, if (ok == false) PEARL else SILVER).apply { text = (if (ok == true) "✓  " else if (ok == false) "✕  " else "•  ") + t }, lp(0, WRAP_CONTENT).apply { weight = 1f })
+            addView(pill(btn, null, 1, false, f), lp(dp(92), dp(36)))
+        }
+        box.addView(row("Locara is the mock location app", mockAllowed(), "Fix") { d.dismiss(); showSetup() })
+        box.addView(row("Battery: unrestricted background use", pm.isIgnoringBatteryOptimizations(packageName), "Allow") {
+            try { startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).setData(Uri.parse("package:$packageName"))) } catch (e: Exception) { toast("Open Settings > Battery and allow Locara.") }
+        })
+        box.addView(row("Location mode: “GPS only” or “Device only” is steadiest", null, "Open") {
+            try { startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) } catch (e: Exception) { toast("Open Settings > Location.") }
+        })
+        box.addView(tv(11.5f, TITAN).apply { setPadding(0, dp(14), 0, 0); text = "Settings apply the next time you start or move the simulation. Routes come from a public routing server; if it is unreachable Locara uses a straight line." })
         d.show()
     }
 
@@ -443,40 +578,77 @@ class MainActivity : Activity() {
             }.setNegativeButton("Not now", null).show()
     }
 
-    private fun start() {
-        val p = sel ?: run { toast("Pick a place first"); refreshUi(); return }
+    private fun start(scene: Scene? = null) {
+        val p = scene?.stops?.first() ?: sel ?: run { toast("Pick a place first"); refreshUi(); return }
         if (!prefs.getBoolean("ack", false)) {
             refreshUi()
             AlertDialog.Builder(this).setTitle("Before you simulate").setMessage(safetyText)
-                .setPositiveButton("I understand") { _, _ -> prefs.edit().putBoolean("ack", true).apply(); start() }
+                .setPositiveButton("I understand") { _, _ -> prefs.edit().putBoolean("ack", true).apply(); start(scene) }
                 .setNegativeButton("Cancel", null).show(); return
         }
         if (!mockAllowed()) { refreshUi(); showSetup(); return }
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            pendingScene = scene
             requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, "android.permission.POST_NOTIFICATIONS"), 1); return
         }
-        val m = prefs.getInt("mode", 0); val d = dest
-        if (m == 0) launch(p, null)
-        else if (d == null) { refreshUi(); toast("Set a destination first, or switch Movement to Stay."); openSettings() }
-        else { toast("Finding a route…"); fetchRoute(p, d, m) { r -> if (r == null) { refreshUi(); toast("Couldn't fetch a route. Check your connection.") } else launch(p, r) } }
+        if (scene != null) pick(p, false)
+        val mode = prefs.getInt("mode", 0); val d = dest
+        when {
+            scene != null -> {
+                toast("Planning scene…")
+                planScene(scene.stops, scene.dwell, if (mode == 0) 1 else mode) { plan, fell -> if (fell) toast("Some legs use a straight line."); launch(p, plan) }
+            }
+            mode == 0 -> launch(p, null)
+            d == null -> { refreshUi(); toast("Set a destination first, or switch Movement to Stay."); openSettings() }
+            else -> {
+                toast("Finding a route…")
+                planScene(listOf(p, Place("Destination", "Custom location", d.latitude, d.longitude)), listOf(0, 0), mode) { plan, fell ->
+                    if (fell) toast("Route service unavailable. Using a straight line."); launch(p, plan)
+                }
+            }
+        }
     }
 
-    private fun launch(p: Place, route: DoubleArray?) {
-        val mins = intArrayOf(0, 30, 60, 120, 240)[prefs.getInt("timer", 0).coerceIn(0, 4)]
-        startForegroundService(Intent(this, MockLocationService::class.java)
-            .putExtra("lat", p.lat).putExtra("lon", p.lon).putExtra("name", p.name).putExtra("persona", p.persona)
+    private fun launch(p: Place, plan: Plan?) {
+        val mins = intArrayOf(0, 30, 60, 120, 240)[prefs.getInt("timer", 3).coerceIn(0, 4)]
+        val wall = if (prefs.getInt("timeMode", 0) == 1) prefs.getLong("customWall", -1L) else -1L
+        val i = Intent(this, MockLocationService::class.java)
+            .putExtra("lat", p.lat).putExtra("lon", p.lon).putExtra("name", p.name).putExtra("region", p.region).putExtra("persona", p.persona)
             .putExtra("acc", prefs.getInt("acc", 25).toFloat()).putExtra("drift", prefs.getBoolean("drift", true))
-            .putExtra("mins", mins).putExtra("route", route ?: DoubleArray(0))
-            .putExtra("speed", if (prefs.getInt("mode", 0) == 2) 13f else 1.4f))
+            .putExtra("mins", mins).putExtra("tz", tzFor(p)).putExtra("wall", wall)
+        if (plan != null) i.putExtra("route", plan.route).putExtra("stopIdx", plan.idx).putExtra("dwell", plan.dwell).putExtra("stopNames", plan.names).putExtra("speed", plan.speed)
+        startForegroundService(i)
     }
 
-    private fun fetchRoute(a: Place, b: GeoPoint, mode: Int, done: (DoubleArray?) -> Unit) {
+    private fun planScene(stops: List<Place>, dwellMin: List<Int>, mode: Int, done: (Plan, Boolean) -> Unit) {
+        val pts = ArrayList<Double>(); val idx = ArrayList<Int>(); var fell = false
+        pts.add(stops[0].lat); pts.add(stops[0].lon); idx.add(0)
+        val sp = SPEEDS[mode] * prefs.getInt("mult", 10) / 10f
+        fun leg(k: Int) {
+            if (k >= stops.size) {
+                done(Plan(pts.toDoubleArray(), idx.toIntArray(), IntArray(stops.size) { dwellMin[it] * 60 }, stops.map { it.name }.toTypedArray(), sp), fell); return
+            }
+            fetchRoute(stops[k - 1].lat, stops[k - 1].lon, stops[k].lat, stops[k].lon, mode) { r, fb ->
+                if (fb) fell = true
+                var i = 2
+                while (i < r.size) { pts.add(r[i]); pts.add(r[i + 1]); i += 2 }
+                idx.add(pts.size / 2 - 1)
+                leg(k + 1)
+            }
+        }
+        leg(1)
+    }
+
+    /** Fetches a road route, or falls back to a straight line. Always calls back on the UI thread. */
+    private fun fetchRoute(a1: Double, o1: Double, a2: Double, o2: Double, mode: Int, done: (DoubleArray, Boolean) -> Unit) {
+        val straight = doubleArrayOf(a1, o1, a2, o2)
+        if (mode == 5) { done(straight, false); return }
         Thread {
             val res = try {
-                val svc = if (mode == 1) "routed-foot" else "routed-car"
-                val u = "https://routing.openstreetmap.de/$svc/route/v1/driving/${a.lon},${a.lat};${b.longitude},${b.latitude}?overview=full&geometries=geojson"
+                val svc = when (mode) { 1, 2 -> "routed-foot"; 3 -> "routed-bike"; else -> "routed-car" }
+                val u = "https://routing.openstreetmap.de/$svc/route/v1/driving/$o1,$a1;$o2,$a2?overview=full&geometries=geojson"
                 val c = URL(u).openConnection() as HttpURLConnection
-                c.setRequestProperty("User-Agent", "Locara/1.0 (roleplay location app)"); c.connectTimeout = 10000; c.readTimeout = 15000
+                c.setRequestProperty("User-Agent", "Locara/2.0 (roleplay location app)"); c.connectTimeout = 10000; c.readTimeout = 15000
                 val co = JSONObject(c.inputStream.bufferedReader().readText()).getJSONArray("routes").getJSONObject(0).getJSONObject("geometry").getJSONArray("coordinates")
                 val step = maxOf(1, co.length() / 1500); val out = ArrayList<Double>(); var i = 0
                 while (i < co.length()) { val pt = co.getJSONArray(i); out.add(pt.getDouble(1)); out.add(pt.getDouble(0)); i += step }
@@ -484,13 +656,13 @@ class MainActivity : Activity() {
                 if ((co.length() - 1) % step != 0) { out.add(last.getDouble(1)); out.add(last.getDouble(0)) }
                 out.toDoubleArray()
             } catch (e: Exception) { null }
-            runOnUiThread { done(res) }
+            runOnUiThread { if (res == null) done(straight, true) else done(res, false) }
         }.start()
     }
 
     override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
         super.onRequestPermissionsResult(rc, p, r)
-        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) { if (rc == 1) start() else useCurrent() }
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) { if (rc == 1) { val s = pendingScene; pendingScene = null; start(s) } else useCurrent() }
         else toast("Allow location access so Android can run the simulation service.")
     }
 }

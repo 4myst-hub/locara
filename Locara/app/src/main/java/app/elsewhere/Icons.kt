@@ -45,6 +45,17 @@ class IconDrawable(private val kind: String, private val color: Int, private val
             "compass" -> { p.style = Paint.Style.STROKE; c.drawCircle(12f, 12f, 9f, p); fill(pl(15.8f, 8.2f, 13f, 13f, 8.2f, 15.8f, 11f, 11f).apply { close() }) }
             "person" -> { p.style = Paint.Style.STROKE; c.drawCircle(12f, 8f, 4f, p)
                 val pa = Path(); pa.moveTo(4.5f, 20.5f); pa.cubicTo(4.5f, 15.5f, 19.5f, 15.5f, 19.5f, 20.5f); line(pa) }
+            "camera" -> { p.style = Paint.Style.STROKE; c.drawRoundRect(3f, 7f, 21f, 20f, 3f, 3f, p); line(pl(8f, 7f, 9.5f, 4.5f, 14.5f, 4.5f, 16f, 7f)); c.drawCircle(12f, 13.5f, 3.8f, p) }
+            "flip" -> { line(pl(5f, 9f, 19f, 9f)); line(pl(15f, 5f, 19f, 9f, 15f, 13f)); line(pl(19f, 15f, 5f, 15f)); line(pl(9f, 11f, 5f, 15f, 9f, 19f)) }
+            "bolt" -> fill(pl(13f, 2f, 5f, 13.5f, 11f, 13.5f, 10f, 22f, 19f, 10f, 13f, 10f).apply { close() })
+            "boltoff" -> { fill(pl(13f, 2f, 5f, 13.5f, 11f, 13.5f, 10f, 22f, 19f, 10f, 13f, 10f).apply { close() }); line(pl(4f, 4f, 20f, 20f)) }
+            "share" -> { p.style = Paint.Style.FILL; c.drawCircle(6f, 12f, 2.6f, p); c.drawCircle(18f, 6f, 2.6f, p); c.drawCircle(18f, 18f, 2.6f, p)
+                line(pl(8f, 11f, 16f, 7f)); line(pl(8f, 13f, 16f, 17f)) }
+            "download" -> { line(pl(12f, 3f, 12f, 15f)); line(pl(7f, 10f, 12f, 15f, 17f, 10f)); line(pl(4f, 20f, 20f, 20f)) }
+            "close" -> { line(pl(5f, 5f, 19f, 19f)); line(pl(19f, 5f, 5f, 19f)) }
+            "check" -> line(pl(5f, 12.5f, 10f, 17.5f, 19f, 7f))
+            "grid" -> { line(pl(9f, 3f, 9f, 21f)); line(pl(15f, 3f, 15f, 21f)); line(pl(3f, 9f, 21f, 9f)); line(pl(3f, 15f, 21f, 15f)) }
+            "pause" -> { p.style = Paint.Style.FILL; c.drawRoundRect(6f, 5f, 10f, 19f, 1.5f, 1.5f, p); c.drawRoundRect(14f, 5f, 18f, 19f, 1.5f, 1.5f, p) }
             "tune" -> { line(pl(4f, 6f, 20f, 6f)); line(pl(4f, 12f, 20f, 12f)); line(pl(4f, 18f, 20f, 18f))
                 p.style = Paint.Style.FILL; c.drawCircle(9f, 6f, 2.4f, p); c.drawCircle(15f, 12f, 2.4f, p); c.drawCircle(8f, 18f, 2.4f, p) }
         }
