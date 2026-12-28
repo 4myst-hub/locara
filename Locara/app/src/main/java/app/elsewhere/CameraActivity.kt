@@ -173,7 +173,7 @@ class CameraActivity : ComponentActivity() {
     @Suppress("DEPRECATION")
     override fun onBackPressed() { if (review.visibility == View.VISIBLE) review.visibility = View.GONE else super.onBackPressed() }
 
-    override fun onRequestPermissionsResult(rc: Int, p: Array<out String>, r: IntArray) {
+    override fun onRequestPermissionsResult(rc: Int, p: Array<String>, r: IntArray) {
         super.onRequestPermissionsResult(rc, p, r)
         if (rc == 10) { if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera() else { toast("Camera permission is needed for the LARP Camera."); finish() } }
     }
