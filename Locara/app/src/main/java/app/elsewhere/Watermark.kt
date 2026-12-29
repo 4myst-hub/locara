@@ -27,21 +27,23 @@ class WmConfig(private val prefs: SharedPreferences) {
     var coords = prefs.getBoolean("coords", true)
     var time = prefs.getBoolean("time", true)
     var grid = prefs.getBoolean("grid", false)
+    var weather = prefs.getBoolean("wx", true)
     fun save() {
         prefs.edit().putFloat("x", x).putFloat("y", y).putInt("style", style).putInt("size", size).putInt("op", opacity).putInt("col", color)
-            .putBoolean("name", name).putBoolean("coords", coords).putBoolean("time", time).putBoolean("grid", grid).apply()
+            .putBoolean("name", name).putBoolean("coords", coords).putBoolean("time", time).putBoolean("grid", grid).putBoolean("wx", weather).apply()
     }
 }
 
 /** Everything the overlay shows, read from SimState at one instant. */
-class Snap(val name: String, val region: String, val coords: String, val date: String, val time: String, val tz: String)
+class Snap(val name: String, val region: String, val coords: String, val date: String, val time: String, val tz: String, val weather: String = "")
 
 object Watermark {
     private val LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL)
     private val REG = Typeface.create("sans-serif", Typeface.NORMAL)
     private val MED = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+    @Volatile var weather = ""
 
-    fun snapshot() = Snap(SimState.name, SimState.region, SimState.coordText(), SimState.dateText(), SimState.timeText(), SimState.tzLabel())
+    fun snapshot() = Snap(SimState.name, SimState.region, SimState.coordText(), SimState.dateText(), SimState.timeText(), SimState.tzLabel(), weather)
 
     /** Draws the overlay for a canvas of w x h and returns the block it covered. Layout scales with width. */
     fun draw(c: Canvas, w: Float, h: Float, cfg: WmConfig, s: Snap): RectF {
@@ -54,6 +56,7 @@ object Watermark {
         if (cfg.name) { ls.add(L(s.name, 17f * k, LIGHT, false)); if (s.region.isNotEmpty()) ls.add(L(s.region, 10.5f * k, REG, true)) }
         if (cfg.coords) ls.add(L(s.coords, 11f * k, REG, false))
         if (cfg.time) ls.add(L(s.date + "  ·  " + s.time + "  " + s.tz, 11f * k, REG, false))
+        if (cfg.weather && s.weather.isNotEmpty()) ls.add(L(s.weather, 11f * k, REG, false))
         val tag = "SIMULATED · LOCARA"
         val p = Paint(Paint.ANTI_ALIAS_FLAG)
         val pad = 10f * u; val tagSz = 8f * u

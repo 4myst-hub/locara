@@ -38,6 +38,7 @@ class MockLocationService : Service() {
     private var nextStop = 0; private var dwellLeft = 0
     private var bLat = 0.0; private var bLon = 0.0
     private var ticks = 0L
+    private var pace = 1.0
     private val provs = listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)
     private val tick = object : Runnable { override fun run() { push(); h.postDelayed(this, 1000) } }
     private val autoStop = Runnable { stopSelf() }
@@ -98,7 +99,7 @@ class MockLocationService : Service() {
     private fun setup(): Boolean {
         try { for (p in provs) addTest(p) } catch (e: SecurityException) { return false }
         if (Build.VERSION.SDK_INT >= 31) try { addTest("fused") } catch (e: Exception) {}
-        try { val c = LocationServices.getFusedLocationProviderClient(this); fused = c; c.setMockMode(true) } catch (e: Exception) { fused = null }
+        try { val c = LocationServices.getFusedLocationProviderClient(this); fused = c; c.setMockMode(true).addOnSuccessListener { SimState.fusedMode = true }.addOnFailureListener { SimState.fusedErr = it.message ?: "mock mode failed" } } catch (e: Exception) { fused = null }
         return true
     }
 
@@ -116,6 +117,7 @@ class MockLocationService : Service() {
         bLat = SimState.baseLat; bLon = SimState.baseLon
         if (n > 0) { SimState.lat = route[0]; SimState.lon = route[1]; bLat = route[0]; bLon = route[1] }
         SimState.hasRoute = n > 1
+        SimState.routeTotal = if (n > 0) cum[n - 1] else 0.0; SimState.routeSeg = 0; SimState.routeDone = 0.0; pace = 1.0
     }
 
     private fun placeAt(d: Double) {
@@ -139,7 +141,7 @@ class MockLocationService : Service() {
     private fun mk(p: String): Location {
         val l = Location(p)
         l.latitude = SimState.lat; l.longitude = SimState.lon; l.accuracy = SimState.acc; l.altitude = 0.0
-        l.speed = if (SimState.moving) speed else 0f
+        l.speed = if (SimState.moving) (speed * pace).toFloat() else 0f
         l.bearing = bearing
         l.verticalAccuracyMeters = 8f; l.speedAccuracyMetersPerSecond = 1f; l.bearingAccuracyDegrees = 15f
         l.time = System.currentTimeMillis(); l.elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
@@ -151,7 +153,8 @@ class MockLocationService : Service() {
         val n = route.size / 2
         var moving = false
         if (!SimState.paused && dwellLeft <= 0 && n > 1 && travelled < cum[n - 1]) {
-            travelled += speed
+            pace = (pace + (Math.random() - .5) * .08).coerceIn(.8, 1.2)
+            travelled += speed * pace
             if (nextStop < stopIdx.size && travelled >= cum[stopIdx[nextStop]]) {
                 travelled = cum[stopIdx[nextStop]]
                 placeAt(travelled)
@@ -170,10 +173,12 @@ class MockLocationService : Service() {
             driftStep()
         }
         SimState.moving = moving
+        SimState.routeSeg = seg; SimState.routeDone = travelled
         var fatal = false; var again = false
         for (p in provs) try { lm.setTestProviderLocation(p, mk(p)) } catch (e: SecurityException) { fatal = true } catch (e: IllegalArgumentException) { again = true } catch (e: Exception) {}
         if (Build.VERSION.SDK_INT >= 31) try { lm.setTestProviderLocation("fused", mk("fused")) } catch (e: Exception) {}
-        try { fused?.setMockLocation(mk("fused")) } catch (e: Exception) {}
+        try { fused?.setMockLocation(mk("fused"))?.addOnFailureListener { SimState.fusedErr = it.message ?: "failed" } } catch (e: Exception) {}
+        SimState.lastPush = System.currentTimeMillis(); SimState.pushCount++
         if (fatal) { error = true; stopSelf(); return }
         if (again) setup()
         if (ticks % 15 == 0L) SimState.persist(this)

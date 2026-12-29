@@ -45,6 +45,9 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
 import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import org.json.JSONObject
 
 /**
  * LARP Camera. The overlay is read from SimState only: it never asks for real GPS and never uses
@@ -78,8 +81,10 @@ class CameraActivity : ComponentActivity() {
     private var savedFile: File? = null
     private var busy = false
     private var retried = false
+    private var wxFor = ""
+    private var wxAt = 0L
     private val flashLabels = arrayOf("Flash off", "Flash auto", "Flash on", "Torch")
-    private val ticker = object : Runnable { override fun run() { updateHud(); h.postDelayed(this, 1000) } }
+    private val ticker = object : Runnable { override fun run() { updateHud(); refreshWeather(); h.postDelayed(this, 1000) } }
 
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
@@ -182,6 +187,26 @@ class CameraActivity : ComponentActivity() {
         val on = SimState.active
         hud.text = if (on) "●  SIMULATION MODE" else "○  REAL MODE · NO OVERLAY"
         hud.setTextColor(if (on) PEARL else TITAN)
+    }
+
+    /** Weather for the simulated place, from Open-Meteo. Skipped when a custom clock is set, since it would not match. */
+    private fun refreshWeather() {
+        if (!SimState.active || SimState.customClock || !cfg.weather) { Watermark.weather = ""; return }
+        val la = SimState.lat; val lo = SimState.lon
+        val key = String.format("%.2f,%.2f", la, lo)
+        val now = System.currentTimeMillis()
+        if (key == wxFor && now - wxAt < 10 * 60 * 1000L) return
+        wxFor = key; wxAt = now
+        Thread {
+            try {
+                val c = URL("https://api.open-meteo.com/v1/forecast?latitude=$la&longitude=$lo&current=temperature_2m,weather_code").openConnection() as HttpURLConnection
+                c.connectTimeout = 8000; c.readTimeout = 8000
+                val cur = JSONObject(c.inputStream.bufferedReader().readText()).getJSONObject("current")
+                val code = cur.getInt("weather_code")
+                val d = when (code) { 0 -> "Clear sky"; 1, 2 -> "Mostly clear"; 3 -> "Overcast"; 45, 48 -> "Fog"; in 51..57 -> "Drizzle"; in 61..67 -> "Rain"; in 71..77 -> "Snow"; in 80..82 -> "Showers"; 85, 86 -> "Snow showers"; in 95..99 -> "Thunderstorm"; else -> "Cloudy" }
+                Watermark.weather = Math.round(cur.getDouble("temperature_2m")).toString() + "°C  ·  " + d
+            } catch (e: Exception) { wxAt = now - 8 * 60 * 1000L }
+        }.start()
     }
 
     private fun startCamera() {
@@ -361,6 +386,7 @@ class CameraActivity : ComponentActivity() {
         box.addView(sw("Place name", cfg.name) { cfg.name = it })
         box.addView(sw("Coordinates", cfg.coords) { cfg.coords = it })
         box.addView(sw("Date and time", cfg.time) { cfg.time = it })
+        box.addView(sw("Weather at the place", cfg.weather) { cfg.weather = it })
         box.addView(sw("Grid lines", cfg.grid) { cfg.grid = it })
         box.addView(tv(11.5f, TITAN).apply { setPadding(0, dp(16), 0, 0); text = "Drag the watermark on the viewfinder to place it anywhere. Place and time come from Locara's simulation. The small “Simulated” tag always stays on photos, and each file's metadata says it was simulated." })
         d.show()

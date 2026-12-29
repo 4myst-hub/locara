@@ -35,6 +35,14 @@ object SimState {
     @Volatile var paused = false
     @Volatile var moving = false
     @Volatile var hasRoute = false
+    @Volatile var routeSeg = 0
+    @Volatile var routeDone = 0.0
+    @Volatile var routeTotal = 0.0
+    @Volatile var customClock = false
+    @Volatile var lastPush = 0L
+    @Volatile var pushCount = 0L
+    @Volatile var fusedMode = false
+    @Volatile var fusedErr = ""
     @Volatile private var wallBase = 0L
     @Volatile private var elapsedBase = 0L
 
@@ -50,9 +58,11 @@ object SimState {
         baseLat = la; baseLon = lo; lat = la; lon = lo; acc = a; drift = d; tz = zone
         wallBase = if (customWall >= 0) customWall else now + TimeZone.getTimeZone(zone).getOffset(now)
         elapsedBase = SystemClock.elapsedRealtime()
+        customClock = customWall >= 0
         if (!active) startedAt = now
         endAt = if (mins > 0) now + mins * 60000L else 0L
         paused = false; moving = false; hasRoute = false
+        routeSeg = 0; routeDone = 0.0; routeTotal = 0.0; pushCount = 0L; fusedErr = ""; fusedMode = false
         active = true
         persist(c); changed()
     }
@@ -74,7 +84,7 @@ object SimState {
     fun persist(c: Context) {
         sp(c).edit().putBoolean("on", active).putString("pn", placeName).putString("n", name).putString("r", region).putString("p", persona)
             .putString("bla", baseLat.toString()).putString("blo", baseLon.toString()).putString("la", lat.toString()).putString("lo", lon.toString())
-            .putFloat("acc", acc).putBoolean("dr", drift).putString("tz", tz).putLong("st", startedAt).putLong("end", endAt)
+            .putBoolean("cc", customClock).putFloat("acc", acc).putBoolean("dr", drift).putString("tz", tz).putLong("st", startedAt).putLong("end", endAt)
             .putLong("wall", simNow()).putLong("at", System.currentTimeMillis()).putInt("boot", boot(c)).apply()
     }
 
@@ -88,7 +98,7 @@ object SimState {
         placeName = s.getString("pn", "") ?: ""; name = s.getString("n", "") ?: ""; region = s.getString("r", "") ?: ""; persona = s.getString("p", "") ?: ""
         baseLat = (s.getString("bla", "0") ?: "0").toDouble(); baseLon = (s.getString("blo", "0") ?: "0").toDouble()
         lat = (s.getString("la", "0") ?: "0").toDouble(); lon = (s.getString("lo", "0") ?: "0").toDouble()
-        acc = s.getFloat("acc", 25f); drift = s.getBoolean("dr", true); tz = s.getString("tz", "GMT+00:00") ?: "GMT+00:00"
+        customClock = s.getBoolean("cc", false); acc = s.getFloat("acc", 25f); drift = s.getBoolean("dr", true); tz = s.getString("tz", "GMT+00:00") ?: "GMT+00:00"
         startedAt = s.getLong("st", now); endAt = s.getLong("end", 0L)
         wallBase = s.getLong("wall", now) + (now - s.getLong("at", now)); elapsedBase = SystemClock.elapsedRealtime()
         paused = false; moving = false; hasRoute = false; active = true

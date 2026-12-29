@@ -78,3 +78,11 @@ fun Activity.sheet(box: View): Dialog {
     d.window?.apply { setBackgroundDrawable(ColorDrawable(0)); setGravity(Gravity.BOTTOM); setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
     return d
 }
+
+fun distM(a1: Double, o1: Double, a2: Double, o2: Double): Double {
+    val p1 = Math.toRadians(a1); val p2 = Math.toRadians(a2)
+    val dp = Math.sin((p2 - p1) / 2); val dl = Math.sin(Math.toRadians(o2 - o1) / 2)
+    return 2 * 6371000.0 * Math.asin(Math.sqrt(dp * dp + Math.cos(p1) * Math.cos(p2) * dl * dl))
+}
+fun routeLen(r: DoubleArray): Double { var s = 0.0; var i = 2; while (i + 1 < r.size) { s += distM(r[i - 2], r[i - 1], r[i], r[i + 1]); i += 2 }; return s }
+fun fmtDist(m: Double): String = if (m >= 1000) String.format(java.util.Locale.US, "%.1f km", m / 1000) else "${m.toInt()} m"
