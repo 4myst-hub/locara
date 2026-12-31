@@ -3,6 +3,7 @@ package app.elsewhere
 import android.app.Activity
 import android.app.Dialog
 import android.content.Context
+import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.text.TextUtils
@@ -10,6 +11,7 @@ import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.view.WindowManager
 import android.widget.*
 
 val OBS = 0xFF090A0C.toInt()
@@ -71,12 +73,61 @@ fun Context.seg(opts: List<String>, cur: Int, onSel: (Int) -> Unit): LinearLayou
     return row
 }
 
-/** A bottom sheet that wraps [box] in a scroll view. */
+/** A bottom sheet that wraps [box] in a scroll view, with side margins and a slide-up animation. */
 fun Activity.sheet(box: View): Dialog {
     val d = Dialog(this, android.R.style.Theme_Material_Dialog_NoActionBar)
-    d.setContentView(ScrollView(this).apply { addView(box) })
-    d.window?.apply { setBackgroundDrawable(ColorDrawable(0)); setGravity(Gravity.BOTTOM); setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT) }
+    val wrap = FrameLayout(this).apply { setPadding(dp(12), dp(12), dp(12), dp(12)); addView(ScrollView(this@sheet).apply { addView(box) }) }
+    d.setContentView(wrap)
+    d.window?.apply {
+        setBackgroundDrawable(ColorDrawable(0)); setGravity(Gravity.BOTTOM)
+        setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        setWindowAnimations(android.R.style.Animation_InputMethod)
+        setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    }
     return d
+}
+
+fun Context.grabber(): View = View(this).apply { background = GradientDrawable().apply { cornerRadius = 99f; setColor(LINE) } }
+
+/** Rounded panel with a grab handle and a header (logo mark, title, optional subtitle). */
+fun Activity.sheetBox(title: String?, sub: String? = null): LinearLayout {
+    val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = panel(); setPadding(dp(18), dp(10), dp(18), dp(16)) }
+    box.addView(grabber(), lp(dp(40), dp(4)).apply { gravity = Gravity.CENTER_HORIZONTAL; bottomMargin = dp(12) })
+    if (title != null) {
+        val hdr = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        hdr.addView(ImageView(this).apply { setImageResource(R.drawable.ic_launcher_foreground); background = grad(0xFF16171C.toInt(), 0xFF0B0C0E.toInt(), LINE, dp(16).toFloat()) }, lp(dp(48), dp(48)))
+        val ht = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, 0, 0) }
+        ht.addView(tv(22f, PEARL).apply { typeface = Typeface.create("sans-serif-light", Typeface.NORMAL); text = title })
+        if (sub != null) ht.addView(tv(12.5f, TITAN).apply { text = sub; setPadding(0, dp(2), 0, 0) })
+        hdr.addView(ht, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
+        box.addView(hdr)
+    }
+    return box
+}
+
+/** A tappable card row. A second line (after a newline) becomes a quiet subtitle. */
+fun Activity.listRow(label: String, onClick: () -> Unit): View {
+    val parts = label.split("\n", limit = 2)
+    return LinearLayout(this).apply {
+        gravity = Gravity.CENTER_VERTICAL; background = dark(dp(16).toFloat()); setPadding(dp(16), dp(12), dp(12), dp(12))
+        press(this); setOnClickListener { onClick() }
+        val col = LinearLayout(this@listRow).apply { orientation = LinearLayout.VERTICAL }
+        col.addView(tv(15f, PEARL).apply { text = parts[0] })
+        if (parts.size > 1) col.addView(tv(12f, TITAN).apply { text = parts[1]; setPadding(0, dp(2), 0, 0) })
+        addView(col, lp(0, ViewGroup.LayoutParams.WRAP_CONTENT).apply { weight = 1f })
+        addView(ico("chev", TITAN, 18))
+    }
+}
+
+/** Restyles any text fields inside a view so they match the theme. */
+fun Activity.styleInputs(v: View) {
+    if (v is EditText) {
+        v.setTextColor(PEARL); v.setHintTextColor(TITAN); v.textSize = 15f; v.background = dark(dp(14).toFloat()); v.setPadding(dp(14), dp(10), dp(14), dp(10))
+        (v.layoutParams as? LinearLayout.LayoutParams)?.topMargin = dp(8)
+    } else if (v is ViewGroup) {
+        v.setPadding(0, 0, 0, 0)
+        for (i in 0 until v.childCount) styleInputs(v.getChildAt(i))
+    }
 }
 
 fun distM(a1: Double, o1: Double, a2: Double, o2: Double): Double {

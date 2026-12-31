@@ -105,6 +105,14 @@ object SimState {
         changed(); return true
     }
 
+    /** Forgets everything, in memory and on disk. Used by "Delete all my data". */
+    fun wipe(c: Context) {
+        active = false; placeName = ""; name = ""; region = ""; persona = ""
+        baseLat = 0.0; baseLon = 0.0; lat = 0.0; lon = 0.0; endAt = 0L; startedAt = 0L
+        paused = false; moving = false; hasRoute = false
+        sp(c).edit().clear().apply()
+    }
+
     fun end(c: Context) {
         if (active) try {
             val sp = c.applicationContext.getSharedPreferences("locara", Context.MODE_PRIVATE)

@@ -56,6 +56,18 @@ class IconDrawable(private val kind: String, private val color: Int, private val
             "check" -> line(pl(5f, 12.5f, 10f, 17.5f, 19f, 7f))
             "grid" -> { line(pl(9f, 3f, 9f, 21f)); line(pl(15f, 3f, 15f, 21f)); line(pl(3f, 9f, 21f, 9f)); line(pl(3f, 15f, 21f, 15f)) }
             "pause" -> { p.style = Paint.Style.FILL; c.drawRoundRect(6f, 5f, 10f, 19f, 1.5f, 1.5f, p); c.drawRoundRect(14f, 5f, 18f, 19f, 1.5f, 1.5f, p) }
+            "plus" -> { line(pl(12f, 5f, 12f, 19f)); line(pl(5f, 12f, 19f, 12f)) }
+            "route" -> { p.style = Paint.Style.STROKE; c.drawCircle(6f, 18f, 2.5f, p); c.drawCircle(18f, 6f, 2.5f, p)
+                val pa = Path(); pa.moveTo(8.5f, 18f); pa.cubicTo(15f, 18f, 9f, 6f, 15.5f, 6f); line(pa) }
+            "clock" -> { p.style = Paint.Style.STROKE; c.drawCircle(12f, 12f, 9f, p); line(pl(12f, 7f, 12f, 12f, 15.5f, 14f)) }
+            "pulse" -> line(pl(2f, 12f, 7f, 12f, 9.5f, 5f, 13f, 19f, 15.5f, 12f, 22f, 12f))
+            "help" -> { p.style = Paint.Style.STROKE; c.drawCircle(12f, 12f, 9f, p)
+                val pa = Path(); pa.moveTo(9.5f, 9.5f); pa.cubicTo(9.5f, 6.5f, 14.5f, 6.5f, 14.5f, 9.5f); pa.cubicTo(14.5f, 11.5f, 12f, 11.5f, 12f, 14f); line(pa)
+                p.style = Paint.Style.FILL; c.drawCircle(12f, 17.2f, 1.1f, p) }
+            "shield" -> { val pa = Path(); pa.moveTo(12f, 3f); pa.lineTo(19f, 6f); pa.lineTo(19f, 12f); pa.cubicTo(19f, 16.5f, 15.5f, 19.5f, 12f, 21f)
+                pa.cubicTo(8.5f, 19.5f, 5f, 16.5f, 5f, 12f); pa.lineTo(5f, 6f); pa.close(); line(pa) }
+            "info" -> { p.style = Paint.Style.STROKE; c.drawCircle(12f, 12f, 9f, p); line(pl(12f, 11f, 12f, 16.5f)); p.style = Paint.Style.FILL; c.drawCircle(12f, 7.8f, 1.1f, p) }
+            "trash" -> { line(pl(4f, 7f, 20f, 7f)); line(pl(9f, 7f, 9f, 4.5f, 15f, 4.5f, 15f, 7f)); line(pl(6.5f, 7f, 7.5f, 20f, 16.5f, 20f, 17.5f, 7f)); line(pl(10f, 11f, 10f, 16f)); line(pl(14f, 11f, 14f, 16f)) }
             "tune" -> { line(pl(4f, 6f, 20f, 6f)); line(pl(4f, 12f, 20f, 12f)); line(pl(4f, 18f, 20f, 18f))
                 p.style = Paint.Style.FILL; c.drawCircle(9f, 6f, 2.4f, p); c.drawCircle(15f, 12f, 2.4f, p); c.drawCircle(8f, 18f, 2.4f, p) }
         }

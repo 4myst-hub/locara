@@ -2,7 +2,6 @@ package app.elsewhere
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
 import android.app.AppOpsManager
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
@@ -73,6 +72,7 @@ class Plan(val route: DoubleArray, val idx: IntArray, val dwell: IntArray, val n
 
 class MainActivity : Activity() {
     private val LIGHT = Typeface.create("sans-serif-light", Typeface.NORMAL)
+    private val REPO = "4myst-hub/larp"   // change if you rename the GitHub repo
 
     private fun P(n: String, r: String, la: Double, lo: Double, note: String, who: String, tag: String = "Luxury") = Place(n, r, la, lo, note, who, tag)
     private val FEATURED = listOf(
@@ -257,6 +257,7 @@ class MainActivity : Activity() {
         setNav(0)
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         bottom.addView(quick, lp(MATCH_PARENT, WRAP_CONTENT)); bottom.addView(sheet); bottom.addView(nav, lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        bottom.addView(tv(10f, TITAN).apply { text = "© OpenStreetMap contributors  ·  Open-Meteo.com  ·  About"; gravity = Gravity.CENTER; setPadding(0, dp(8), 0, 0); contentDescription = "Credits and about"; press(this); setOnClickListener { showAbout() } }, lp(MATCH_PARENT, WRAP_CONTENT))
         root.addView(bottom, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM).apply { setMargins(dp(12), 0, dp(12), dp(12)) })
 
         frame = View(this).apply { background = GradientDrawable().apply { setStroke(dp(3), SILVER); setColor(0) }; visibility = View.GONE }
@@ -485,35 +486,35 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle(title).setItems(items.map(label).toTypedArray()) { _, i -> then(items[i]) }.show()
     }
     private fun listSheet(title: String, hint: String, items: List<String>, onLong: ((Int) -> Unit)? = null, onTap: (Int) -> Unit) {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = panel(); setPadding(dp(16), dp(18), dp(16), dp(12)) }
+        val box = sheetBox(title, if (hint.isEmpty()) null else hint)
         val d = sheet(box)
-        box.addView(tv(20f, PEARL).apply { typeface = LIGHT; text = title })
-        if (hint.isNotEmpty()) box.addView(tv(12.5f, TITAN).apply { setPadding(0, dp(4), 0, dp(8)); text = hint })
-        val lv = ListView(this).apply { divider = null; adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_list_item_1, items) }
-        lv.setOnItemClickListener { _, _, i, _ -> d.dismiss(); onTap(i) }
-        if (onLong != null) lv.setOnItemLongClickListener { _, _, i, _ -> d.dismiss(); onLong(i); true }
-        box.addView(lv, lp(MATCH_PARENT, minOf(dp(380), maxOf(dp(90), items.size * dp(56)))))
+        items.forEachIndexed { i, label ->
+            val r = listRow(label) { d.dismiss(); onTap(i) }
+            if (onLong != null) r.setOnLongClickListener { d.dismiss(); onLong(i); true }
+            box.addView(r, lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(4) })
+        }
         d.show()
     }
     private fun showSaved() { val s = loadPlaces("saved"); if (s.isEmpty()) toast("Nothing saved yet. Open a place and tap the star.") else listDialog("Saved", s, { "${it.name} · ${it.region}" }) { pick(it) } }
 
     private fun showExplore() {
-        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = panel(); setPadding(dp(16), dp(18), dp(16), dp(12)) }
+        val box = sheetBox("Explore", "Luxury stays, escapes and your recent searches")
         val d = sheet(box)
-        box.addView(tv(20f, PEARL).apply { typeface = LIGHT; text = "Explore" })
-        val lv = ListView(this).apply { divider = null }
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         var cur: List<Place> = FEATURED
-        var recent = false
         val tabs = listOf("All", "Luxury", "Escape", "Recent")
         fun fill(tag: String) {
-            recent = tag == "Recent"
+            list.removeAllViews()
+            val recent = tag == "Recent"
             cur = if (tag == "All") FEATURED else FEATURED.filter { it.tag == tag }
-            val items: List<String> = if (recent) recents() else cur.map { it.name + " · " + it.region }
-            lv.adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_list_item_1, items)
+            val labels: List<String> = if (recent) recents() else cur.map { it.name + "\n" + it.region }
+            if (labels.isEmpty()) list.addView(tv(13f, TITAN).apply { text = "Nothing here yet. Your recent searches show up here."; setPadding(dp(4), dp(12), 0, dp(4)) })
+            labels.forEachIndexed { i, l ->
+                list.addView(listRow(l) { d.dismiss(); if (recent) { search.setText(l); runSearch() } else pick(cur[i]) }, lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(4) })
+            }
         }
-        lv.setOnItemClickListener { _, _, i, _ -> d.dismiss(); if (recent) { search.setText(recents()[i]); runSearch() } else pick(cur[i]) }
-        box.addView(seg(tabs, 0) { fill(tabs[it]) }, lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-        box.addView(lv, lp(MATCH_PARENT, dp(340)).apply { topMargin = dp(8) })
+        box.addView(seg(tabs, 0) { fill(tabs[it]) }, lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
+        box.addView(list, lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
         fill("All"); d.show()
     }
 
@@ -534,15 +535,55 @@ class MainActivity : Activity() {
     private fun startCharacter(p: Place) { toast((if (p.persona.isEmpty()) "Starting" else p.persona + " starts their day") + " in " + p.name + "…"); start(journeyFor(p)) }
 
     private fun showProfileMenu() {
-        val items = arrayOf("Roleplay characters (tap to start)", "Create character at selected place", "Scripted journeys", "Day journey at selected place", "Import GPX route", "Share character card", "Session history", "Diagnostics", "Backup & restore", "How Locara works", "Safety notes")
-        AlertDialog.Builder(this).setTitle("Profile").setItems(items) { _, i ->
-            when (i) {
-                0 -> showProfiles(); 1 -> newProfile(); 2 -> showScenes()
-                3 -> { val p = sel; if (p == null) toast("Pick a place first") else start(journeyFor(p)) }
-                4 -> pickGpx(); 5 -> shareCard(); 6 -> showHistory(); 7 -> showDiagnostics(); 8 -> showBackup(); 9 -> showWalkthrough()
-                else -> showSafety()
+        val box = sheetBox("Profile", if (SimState.active) "● " + SimState.name + (if (SimState.persona.isEmpty()) "" else ", as " + SimState.persona) else "○ Real Location Mode  ·  v" + appVersion())
+        val d = sheet(box)
+        fun tile(icon: String, t: String, s: String, f: () -> Unit): LinearLayout = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; background = grad(0xFF1F2025.toInt(), 0xFF111216.toInt(), LINE, dp(20).toFloat()); setPadding(dp(14), dp(14), dp(14), dp(14))
+            contentDescription = t; press(this); setOnClickListener { d.dismiss(); f() }
+            val badge = FrameLayout(this@MainActivity).apply { background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setStroke(dp(1), TITAN); setColor(0x14FFFFFF) } }
+            badge.addView(ico(icon, SILVER, 20), FrameLayout.LayoutParams(dp(20), dp(20), Gravity.CENTER))
+            addView(badge, lp(dp(40), dp(40)))
+            addView(tv(14.5f, PEARL).apply { text = t; setPadding(0, dp(12), 0, 0) })
+            addView(tv(11.5f, TITAN).apply { text = s; setPadding(0, dp(2), 0, 0) })
+        }
+        fun grid(vararg tiles: LinearLayout) {
+            var i = 0
+            while (i < tiles.size) {
+                val r = LinearLayout(this)
+                r.addView(tiles[i], lp(0, MATCH_PARENT).apply { weight = 1f; setMargins(0, dp(4), dp(4), dp(4)) })
+                if (i + 1 < tiles.size) r.addView(tiles[i + 1], lp(0, MATCH_PARENT).apply { weight = 1f; setMargins(dp(4), dp(4), 0, dp(4)) })
+                else r.addView(View(this), lp(0, 1).apply { weight = 1f })
+                box.addView(r); i += 2
             }
-        }.show()
+        }
+        fun row(icon: String, t: String, danger: Boolean = false, f: () -> Unit) {
+            val c = if (danger) 0xFFE8A0A8.toInt() else PEARL
+            box.addView(LinearLayout(this).apply {
+                gravity = Gravity.CENTER_VERTICAL; background = dark(dp(16).toFloat()); setPadding(dp(16), dp(13), dp(14), dp(13)); contentDescription = t
+                press(this); setOnClickListener { d.dismiss(); f() }
+                addView(ico(icon, if (danger) c else SILVER, 20))
+                addView(tv(14.5f, c).apply { text = t; setPadding(dp(14), 0, 0, 0) }, lp(0, WRAP_CONTENT).apply { weight = 1f })
+                addView(ico("chev", TITAN, 18))
+            }, lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(4); bottomMargin = dp(4) })
+        }
+        box.addView(head("Play"))
+        grid(
+            tile("person", "Characters", "Tap one to start their day") { showProfiles() },
+            tile("route", "Journeys", "Scripted trips with stops") { showScenes() },
+            tile("plus", "New character", "At the selected place") { newProfile() },
+            tile("arrow", "Day journey", "Start one right here") { val p = sel; if (p == null) toast("Pick a place first") else start(journeyFor(p)) },
+            tile("map", "GPX route", "Import a file and run it") { pickGpx() },
+            tile("share", "Character card", "Share it as an image") { shareCard() })
+        box.addView(head("Records and tools"))
+        row("clock", "Session history") { showHistory() }
+        row("pulse", "Diagnostics") { showDiagnostics() }
+        row("download", "Backup and restore") { showBackup() }
+        box.addView(head("App"))
+        row("help", "How Locara works") { showWalkthrough() }
+        row("shield", "Safety notes") { showSafety() }
+        row("info", "About and licenses") { showAbout() }
+        row("trash", "Delete all my data", true) { confirmDelete() }
+        d.show()
     }
     private fun showProfiles() {
         val mine = loadPlaces("profiles"); val all = mine + FEATURED.filter { it.persona.isNotEmpty() }
@@ -749,8 +790,72 @@ class MainActivity : Activity() {
         }.show()
     }
 
-    private val safetyText = "Locara uses Android's mock location feature. While Simulation Mode is on, every app on this phone receives the simulated location, including apps that share your position with other people, and apps can see that it is mocked.\n\nUse it for roleplay and privacy on your own phone, with people who know it's a game. Don't use it for work check-ins, deliveries, exams, games that forbid it, or to deceive anyone. Photos from the LARP Camera carry a visible Simulated tag.\n\nYou can stop anytime: the Stop button, the notification (also on the lock screen), the Quick Settings tile, or the toggle."
+    private val safetyText = "Locara uses Android's mock location feature. While Simulation Mode is on, every app on this phone receives the simulated location, including apps that share your position with other people, and apps can see that it is mocked.\n\nUse it for roleplay and privacy on your own phone, with people who know it's a game. Don't use it for work check-ins, deliveries, exams, games that forbid it, or to deceive anyone. Photos from the LARP Camera carry a visible Simulated tag.\n\nIn an emergency, turn Simulation Mode off first so apps and people who need your real position can find you.\n\nYou can stop anytime: the Stop button, the notification (also on the lock screen), the Quick Settings tile, or the toggle."
     private fun showSafety() { AlertDialog.Builder(this).setTitle("Safety notes").setMessage(safetyText).setPositiveButton("OK", null).show() }
+
+    // ---------- about, updates, delete data
+    private fun appVersion(): String = try { packageManager.getPackageInfo(packageName, 0).versionName ?: "?" } catch (e: Exception) { "?" }
+    private fun openUrl(u: String) { try { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(u))) } catch (e: Exception) { toast("No browser available.") } }
+
+    private fun showAbout() {
+        val box = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background = panel(); setPadding(dp(20), dp(18), dp(20), dp(18)) }
+        val d = sheet(box)
+        box.addView(tv(20f, PEARL).apply { typeface = LIGHT; text = "Locara " + appVersion() })
+        box.addView(tv(13f, SILVER).apply { setPadding(0, dp(8), 0, 0); text = "Simulate. Explore. LARP. Free and open source under the MIT license. Locara is an independent project and is not affiliated with or endorsed by Google, OpenStreetMap, or any map, weather or location service." })
+        box.addView(head("Credits"))
+        box.addView(tv(12.5f, SILVER).apply {
+            setLineSpacing(0f, 1.2f)
+            text = "Map data © OpenStreetMap contributors (ODbL). Tiles are served by the OpenStreetMap Foundation.\nSearch: Nominatim. Routes: routing.openstreetmap.de (FOSSGIS).\nWeather: Open-Meteo.com (CC BY 4.0).\nMap library: osmdroid (Apache 2.0). Camera: AndroidX CameraX (Apache 2.0). Location services: Google Play services (Google APIs Terms of Service). AndroidX libraries (Apache 2.0)."
+        })
+        box.addView(head("Links"))
+        val r1 = LinearLayout(this); val r2 = LinearLayout(this)
+        r1.addView(pill("Privacy policy", null, 1) { openUrl("https://github.com/$REPO/blob/HEAD/PRIVACY.md") }, rowLp(44))
+        r1.addView(pill("Terms of use", null, 1) { openUrl("https://github.com/$REPO/blob/HEAD/TERMS.md") }, rowLp(44))
+        r2.addView(pill("Source code", null, 1) { openUrl("https://github.com/$REPO") }, rowLp(44))
+        r2.addView(pill("Check for updates", null, 2) { d.dismiss(); checkUpdate() }, rowLp(44))
+        box.addView(r1); box.addView(r2)
+        d.show()
+    }
+
+    private fun newer(tag: String, cur: String): Boolean {
+        fun parts(s: String) = s.trimStart('v', 'V').split(".").map { it.filter { ch -> ch.isDigit() }.toIntOrNull() ?: 0 }
+        val a = parts(tag); val b = parts(cur)
+        for (i in 0 until maxOf(a.size, b.size)) { val x = a.getOrElse(i) { 0 }; val y = b.getOrElse(i) { 0 }; if (x != y) return x > y }
+        return false
+    }
+
+    /** Asks GitHub for the latest release. Nothing is downloaded or installed automatically. */
+    private fun checkUpdate() {
+        toast("Checking for updates…")
+        Thread {
+            try {
+                val c = URL("https://api.github.com/repos/$REPO/releases/latest").openConnection() as HttpURLConnection
+                c.setRequestProperty("User-Agent", "Locara-update-check"); c.setRequestProperty("Accept", "application/vnd.github+json")
+                c.connectTimeout = 8000; c.readTimeout = 8000
+                val o = JSONObject(c.inputStream.bufferedReader().readText())
+                val tag = o.getString("tag_name"); val url = o.getString("html_url")
+                runOnUiThread {
+                    if (newer(tag, appVersion())) AlertDialog.Builder(this).setTitle("Update available")
+                        .setMessage("Version " + tag + " is out. You have " + appVersion() + ".")
+                        .setPositiveButton("Open release page") { _, _ -> openUrl(url) }.setNegativeButton("Later", null).show()
+                    else toast("You're on the latest version.")
+                }
+            } catch (e: Exception) { runOnUiThread { toast("Couldn't check for updates.") } }
+        }.start()
+    }
+
+    private fun confirmDelete() {
+        AlertDialog.Builder(this).setTitle("Delete all my data?")
+            .setMessage("This stops any simulation and erases saved places, characters, journeys, history, camera settings, cached map tiles and temporary photos on this phone. Photos you saved to your gallery are not touched.")
+            .setPositiveButton("Delete") { _, _ -> deleteAll() }.setNegativeButton("Cancel", null).show()
+    }
+    private fun deleteAll() {
+        stopService(Intent(this, MockLocationService::class.java))
+        listOf("locara", "locara_sim", "locara_cam").forEach { getSharedPreferences(it, MODE_PRIVATE).edit().clear().apply() }
+        SimState.wipe(this)
+        try { File(cacheDir, "shared").deleteRecursively(); File(filesDir, "osm").deleteRecursively() } catch (e: Exception) {}
+        toast("All Locara data deleted"); recreate()
+    }
 
     // ---------- first-run walkthrough
     private fun notifOk() = Build.VERSION.SDK_INT < 33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS") == PackageManager.PERMISSION_GRANTED
@@ -773,7 +878,7 @@ class MainActivity : Activity() {
             Step("check", "Allow the basics", "Tap Allow on anything marked with a cross. Locara needs these to keep working while the screen is off. The ticks update when you come back.", checks = checks),
             Step("arrow", "Routes, speeds and journeys", "The sliders button next to Start opens settings: Walk, Jog, Cycle, Drive or Train, speed, a stop timer, and a simulated date and time.\n\nSet a destination and the route shows as a dashed line. It turns solid once the trip is running and shows how far you've got. Scripted journeys chain stops with waiting time, and Profile > Import GPX route runs a route from a file."),
             Step("camera", "LARP Camera", "Open Camera in the bottom bar. It is a real camera with zoom, flash and front and rear lenses. It stamps the simulated place, coordinates, time and weather on your photos. Drag the stamp anywhere. A small Simulated tag always stays on."),
-            Step("star", "Stay safe and honest", "While Simulation Mode is on, every app on your phone sees the simulated location, and apps can tell it is mocked. Use it for roleplay with people who know it's a game, not for work check-ins, deliveries, exams, or to deceive anyone.\n\nStop any time from the toggle, the notification (also on the lock screen) or the Quick Settings tile. A 2-hour auto-stop is on by default."))
+            Step("star", "Stay safe and honest", "While Simulation Mode is on, every app on your phone sees the simulated location, and apps can tell it is mocked. Use it for roleplay with people who know it's a game, not for work check-ins, deliveries, exams, or to deceive anyone.\n\nStop any time from the toggle, the notification (also on the lock screen) or the Quick Settings tile. A 2-hour auto-stop is on by default.\n\nIn an emergency, turn Simulation Mode off first."))
         walk = Walkthrough(this, steps) { prefs.edit().putBoolean("walk", true).apply() }
         walk?.show()
     }
